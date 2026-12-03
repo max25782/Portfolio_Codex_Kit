@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { projects } from '../src/content/projects';
 
-const origin = process.env.SITE_ORIGIN?.replace(/\/$/, '');
+const origin = (process.env.SITE_ORIGIN ?? 'https://maxim-schreiber.vercel.app').replace(/\/$/, '');
 const routes = ['/', '/projects', '/experience', '/about', '/contact', ...projects.map(({ slug }) => '/projects/' + slug)];
 
 test('all pages render with unique metadata and local resources', async ({ page, request }) => {
@@ -22,14 +22,11 @@ test('all pages render with unique metadata and local resources', async ({ page,
     descriptions.add(await page.locator('meta[name="description"]').getAttribute('content') ?? '');
     await expect(page.getByRole('link', { name: /playground|live demo/i })).toHaveCount(0);
     const canonical = page.locator('link[rel="canonical"]');
-    if (origin) {
-      await expect(canonical).toHaveCount(1);
-      expect(new URL((await canonical.getAttribute('href')) ?? '').href).toBe(new URL(route, origin).href);
-      await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', origin + '/opengraph-image');
-    } else {
-      await expect(canonical).toHaveCount(0);
-      await expect(page.locator('meta[property="og:image"]')).toHaveCount(0);
-    }
+    await expect(canonical).toHaveCount(1);
+    expect(new URL((await canonical.getAttribute('href')) ?? '').href).toBe(new URL(route, origin).href);
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', origin + '/opengraph-image');
+    await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute('content', 'summary_large_image');
+    await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute('content', origin + '/opengraph-image');
   }
   expect(titles.size).toBe(routes.length);
   expect(descriptions.size).toBe(routes.length);
@@ -39,14 +36,18 @@ test('all pages render with unique metadata and local resources', async ({ page,
   expect((await request.get('/projects/unknown-case')).status()).toBe(404);
   const robots = await (await request.get('/robots.txt')).text();
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  if (origin) {
-    expect(robots).toContain('Sitemap: ' + origin + '/sitemap.xml');
-    expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])).toEqual(routes.map((route) => origin + route));
-  } else {
-    expect(robots).toContain('Disallow: /');
-    expect(sitemap).not.toContain('<loc>');
-  }
+  expect(robots).toContain('Allow: /');
+  expect(robots).not.toContain('Disallow: /');
+  expect(robots).toContain('Sitemap: ' + origin + '/sitemap.xml');
+  expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])).toEqual(routes.map((route) => origin + route));
   expect((await request.get('/opengraph-image')).headers()['content-type']).toContain('image/png');
+  for (const rel of ['icon', 'apple-touch-icon']) {
+    const href = await page.locator(`link[rel="${rel}"]`).getAttribute('href');
+    expect(href).toBeTruthy();
+    const icon = await request.get(new URL(href ?? '', page.url()).href);
+    expect(icon.status()).toBe(200);
+    expect(icon.headers()['content-type']).toContain('image/png');
+  }
 });
 
 for (const width of [360, 390, 768, 1024, 1440]) {
